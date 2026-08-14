@@ -1,300 +1,120 @@
 # Interactive Onboarding Frontend
 
-Frontend-часть платформы для создания, публикации и анализа интерактивных онбординг-сценариев. Проект объединяет административную панель, демонстрационный классифайд и независимый SDK, который подсвечивает элементы сайта и показывает опубликованные подсказки.
-
-## Что реализовано
-
-В рамках frontend-разработки реализованы:
-
-- архитектура монорепозитория на npm workspaces с разделением на `apps` и `packages`;
-- административная панель для создания, редактирования, публикации и снятия сценариев с публикации;
-- редактор шагов с выбором URL, CSS-селектора, заголовка, текста и перехода на следующую страницу;
-- просмотр опубликованных, черновых и архивных сценариев;
-- аналитический дашборд с воронкой прохождения и загрузкой PDF-отчёта;
-- тестовый классифайд со сценарием публикации первого автомобильного объявления;
-- SPA-навигация между страницами классифайда без перезагрузки документа;
-- встраиваемый onboarding SDK для React и обычных веб-приложений;
-- spotlight-оверлей, позиционирование подсказки, прокрутка к целевому элементу и адаптивное отображение на мобильных устройствах;
-- отправка событий просмотра, завершения шага и пропуска сценария;
-- интеграция с реальными Admin API и Widget API;
-- автономный mock-режим для демонстрации без запущенного backend;
-- типизированный API-клиент, сгенерированный из OpenAPI;
-- Redux Toolkit, строгая модель асинхронных состояний и разделение UI от бизнес-логики через кастомные хуки;
-- unit- и компонентные тесты на Jest и React Testing Library;
-- Docker-сборка production SPA и nginx-конфигурация для React Router;
-- публичный npm-пакет [`@m2ie/onboarding-sdk`](https://www.npmjs.com/package/@m2ie/onboarding-sdk).
-
-## Пользовательские поверхности
-
-### Административная панель
-
-Администратор может создать сценарий для конкретного URL, добавить и упорядочить шаги, указать целевые DOM-элементы, проверить сценарий на демо-сайте и опубликовать его. Изменения опубликованного сценария не зашиваются в интерфейс классифайда: виджет получает актуальную конфигурацию через API.
-
-Основные маршруты:
-
-| URL                | Назначение                         |
-| ------------------ | ---------------------------------- |
-| `/admin`           | Конструктор сценариев и шагов      |
-| `/admin/analytics` | Аналитика прохождения и PDF-отчёты |
-
-### Демонстрационный классифайд
-
-Тестовый сайт воспроизводит путь нового пользователя от пустого профиля до заполнения автомобильного объявления:
-
-| URL                   | Этап                                          |
-| --------------------- | --------------------------------------------- |
-| `/demo/profile`       | Начало размещения первого объявления          |
-| `/demo/new`           | Выбор основной категории                      |
-| `/demo/new/transport` | Выбор типа транспорта                         |
-| `/demo/new/auto`      | Фотографии, характеристики, цена и публикация |
-
-На интерактивных элементах используются стабильные атрибуты `data-onboarding-id`. Это защищает сценарии от изменений визуальных классов и структуры CSS.
-
-### Onboarding SDK
-
-SDK работает независимо от демонстрационного сайта:
-
-1. Получает `projectKey` и текущий `pageUrl`.
-2. Запрашивает опубликованный сценарий через Widget API.
-3. Находит целевой DOM-элемент по CSS-селектору.
-4. Затемняет остальную страницу и подсвечивает выбранную область.
-5. Отображает рядом текстовую подсказку.
-6. Обрабатывает переходы «Назад», «Пропустить» и «Далее».
-7. Отправляет аналитические события на backend.
-8. При смене SPA-маршрута запрашивает сценарий новой страницы без полной перезагрузки.
-
-## Архитектура репозитория
-
-```text
-.
-├── apps/
-│   └── web/                    # Развёртываемое React SPA
-├── packages/
-│   ├── api-client/             # Типизированные Admin API и Widget API
-│   ├── onboarding-sdk/         # Публичный runtime виджета
-│   ├── shared/                 # Общие контракты и чистые утилиты
-│   └── ui/                     # UI-примитивы на Radix UI
-├── scripts/                    # Проверки npm-релиза SDK
-├── public/
-├── Dockerfile
-├── nginx.conf
-├── package.json
-└── tsconfig.base.json
-```
-
-### Почему monorepo
-
-`apps/web` является конечным приложением, а содержимое `packages` имеет отдельные границы ответственности и может развиваться независимо. Такая структура позволяет:
-
-- не связывать SDK с административной панелью и демо-сайтом;
-- переиспользовать API-контракты и UI-примитивы;
-- собирать и проверять каждый пакет отдельно;
-- публиковать только SDK, не раскрывая внутренние пакеты приложения как публичный API;
-- масштабировать репозиторий новыми приложениями, например browser extension или отдельной документацией SDK.
-
-## Feature-Sliced Design
-
-Приложение `apps/web` организовано по Feature-Sliced Design:
-
-```text
-apps/web/src/
-├── app/                         # Инициализация, providers, store, services
-├── pages/                       # Страницы уровня маршрутов
-├── widgets/                     # Крупные композиционные блоки
-├── features/                    # Пользовательские действия и бизнес-сценарии
-├── entities/                    # Доменные сущности
-└── shared/                      # Конфигурация, утилиты и общий UI
-```
-
-Направление зависимостей идёт сверху вниз:
-
-```text
-app → pages → widgets → features → entities → shared
-```
-
-Страницы остаются композиционными и не содержат основную бизнес-логику. Работа со сценариями и аналитикой вынесена в features, а инфраструктурные настройки и чистые функции находятся в shared.
-
-## Разделение UI и бизнес-логики
-
-Сложные пользовательские сценарии разделены на три части:
-
-- `ui` отвечает за отображение и пользовательские события;
-- `hooks` связывает UI с состоянием, командами и побочными эффектами;
-- `model` содержит Redux slices, селекторы, типы и чистые преобразования;
-- `api` реализует mock- и HTTP-репозитории.
-
-Например:
-
-```text
-features/scenario-editor/
-├── api/
-├── hooks/useScenarioEditor.ts
-├── model/
-└── ui/ScenarioEditor.tsx
-```
-
-Асинхронные процессы моделируются как взаимоисключающие состояния, а не набор независимых boolean-флагов:
-
-```ts
-type AsyncState<T> =
-  | { status: "idle" }
-  | { status: "loading" }
-  | { status: "success"; data: T }
-  | { status: "error"; error: string };
-```
-
-Так интерфейс не может одновременно оказаться, например, в состояниях загрузки и ошибки.
-
-## Устройство SDK
-
-`packages/onboarding-sdk` является библиотекой и не использует FSD приложения:
-
-```text
-packages/onboarding-sdk/src/
-├── api/                         # HTTP-клиент Widget API
-├── core/                        # Сессия и runtime-логика
-├── dom/                         # Поиск и измерение target-элементов
-├── react/                       # OnboardingProvider
-├── types/                       # Публичные контракты
-└── ui/                          # Spotlight и tooltip
-```
-
-Ключевые решения SDK:
-
-- отсутствуют зависимости от `apps/web`, Radix UI и внутренней дизайн-системы;
-- стили изолированы префиксом `.onboarding-sdk`;
-- React и React DOM объявлены как peer dependencies;
-- доступны ESM и CommonJS сборки с TypeScript declarations;
-- есть React API и отдельный императивный API;
-- клиент API передаётся через адаптер и может быть заменён приложением-хостом;
-- функция `navigate` позволяет интегрироваться с роутером SPA;
-- session ID и результаты прохождения сохраняются в `sessionStorage`.
-
-Подробная инструкция по подключению находится в [README SDK](./packages/onboarding-sdk/README.md).
-
-## Поток данных
-
-```mermaid
-flowchart LR
-    Admin["Admin UI"] --> ScenarioRepo["Scenario repository"]
-    ScenarioRepo --> AdminAPI["Admin API"]
-    AdminAPI --> ScenarioRepo
-
-    Demo["Demo classifieds"] --> SDK["Onboarding SDK"]
-    SDK --> WidgetAPI["Widget API"]
-    WidgetAPI --> SDK
-    SDK --> Overlay["Spotlight and tooltip"]
-    SDK --> Events["Analytics events"]
-
-    Analytics["Analytics UI"] --> AnalyticsRepo["Analytics repository"]
-    AnalyticsRepo --> AdminAPI
-```
-
-`createAppServices` выбирает реализации репозиториев на границе приложения. В `real`-режиме используются HTTP-клиенты, в `mock`-режиме те же интерфейсы работают с локальными данными. UI и Redux-модель от режима транспорта не зависят.
-
-## Технологический стек
-
-| Область            | Технологии                              |
-| ------------------ | --------------------------------------- |
-| UI                 | React 19, TypeScript, Vite              |
-| Состояние          | Redux Toolkit, React Redux              |
-| Маршрутизация      | React Router                            |
-| Компоненты админки | Radix UI, Lucide                        |
-| Тестирование       | Jest, React Testing Library, User Event |
-| Контракты API      | OpenAPI, openapi-typescript             |
-| Сборка SDK         | tsup                                    |
-| Проверка кода      | TypeScript strict, ESLint               |
-| Deployment         | Docker, nginx                           |
-
-## Режимы API
-
-По умолчанию приложение использует настоящий backend. Mock-режим включается только явно:
-
-```env
-VITE_API_MODE=mock
-VITE_API_BASE_URL=/api/v1
-VITE_ONBOARDING_PROJECT_KEY=avito-demo
-```
-
-Поддерживаемые переменные:
-
-| Переменная                    | Назначение                             |
-| ----------------------------- | -------------------------------------- |
-| `VITE_API_MODE`               | `real` или `mock`                      |
-| `VITE_API_BASE_URL`           | Базовый URL API                        |
-| `VITE_ONBOARDING_PROJECT_KEY` | Публичный ключ проекта                 |
-| `VITE_ONBOARDING_PROJECT_ID`  | UUID проекта для Admin API и аналитики |
-
-В `real`-режиме ошибки backend отображаются пользователю. Скрытого переключения на mock при ошибке API нет.
-
-## Локальный запуск
-
-Требуется Node.js 22+ и npm.
+## Run
 
 ```bash
-npm ci
-cp .env.example .env
+npm i
 npm run dev
 ```
 
-Приложение будет доступно по адресу:
+Local app:
 
 ```text
-http://127.0.0.1:5173
+http://127.0.0.1:5173/
 ```
 
-Для автономной демонстрации без backend укажите в `.env`:
+Real API mode is enabled by default. Copy `.env.example` to `.env` only when
+you need to override the API base URL, project key or switch to
+`VITE_API_MODE=mock`.
 
-```env
-VITE_API_MODE=mock
-VITE_ONBOARDING_PROJECT_KEY=avito-demo
-```
+## Run the full stack in Docker
 
-## Docker
-
-Production-образ собирает все workspace-пакеты и раздаёт SPA через nginx:
+From the repository root:
 
 ```bash
-docker build \
-  --build-arg VITE_API_MODE=mock \
-  --build-arg VITE_ONBOARDING_PROJECT_KEY=avito-demo \
-  -t onboarding-frontend .
-
-docker run --rm -p 8080:80 onboarding-frontend
+cp .env.example .env
+make start
 ```
 
-После запуска приложение доступно на `http://127.0.0.1:8080`. Nginx настроен на fallback к `index.html`, поэтому прямое открытие вложенных маршрутов React Router не возвращает 404.
+If `.env` already exists, make sure it is up to date with `.env.example`. In
+particular, Docker startup requires `CLICKHOUSE_HOST=clickhouse` and the other
+`CLICKHOUSE_*`, `GATEWAY_PORT` and `RUSTFS_CONSOLE_PORT` variables. Do not use
+`localhost` as a database host inside Compose.
 
-Для `real`-режима `/api/v1` должен проксироваться инфраструктурой развёртывания на Admin API и Widget API.
+This builds the frontend image, starts both Go services and PostgreSQL, applies
+migrations and loads demo scenarios. The gateway exposes the whole application
+at:
 
-## Проверка качества
+```text
+http://127.0.0.1/
+```
 
-Полная локальная проверка соответствует frontend CI:
+The production SPA is served by the `frontend` container. Gateway routes under
+`/api/v1/admin/*` and `/api/v1/widget/*` are proxied to the corresponding Go
+services.
+
+## Onboarding SDK
+
+Инструкция по подключению SDK к React-приложению, обязательные и опциональные
+пропсы, настройка роутинга и API-клиента:
+
+- [React integration guide](./packages/onboarding-sdk/README.md)
+
+## Journey Map and Live Session
+
+Open `/admin/journey` to inspect the published onboarding journey. The map
+connects page-local scenarios through the ordered flows returned by Admin API.
+It treats `nextUrl` as a consistency check, highlights mismatches and loads
+per-scenario analytics without blocking the topology.
+
+Live Session opens the demo in an embedded desktop or mobile viewport. Start
+from the detected entry point or a selected scenario and follow SDK events on
+the map as they happen. Preview events are transferred through a scoped
+`BroadcastChannel` and are not sent to the analytics API.
+
+Only published scenarios appear on the map. Editing remains in the scenario
+factory: select a node and choose **Open scenario** to use the existing
+`/admin?scenarioId=<id>` deep link.
+
+## Chrome extension
+
+`apps/extension` is a Manifest V3 visual editor for onboarding drafts. It uses
+the Chrome Side Panel as an inspector, injects a DOM picker into the active tab,
+generates stable selectors through `packages/element-selector` and saves drafts
+through the existing Admin API. Publishing remains in the web admin app.
+
+Full installation, connection and manual distribution instructions:
+
+- [Onboarding Studio extension guide](./apps/extension/README.md)
+
+Build the unpacked extension:
+
+```bash
+npm run build:extension
+```
+
+Then open `chrome://extensions`, enable Developer mode, choose Load unpacked and
+select `apps/extension/dist`. For watch mode, run:
+
+```bash
+npm run dev:extension
+```
+
+The extension requests temporary `activeTab` access and a separate permission
+for the configured platform origin. Its local SDK preview does not call Widget
+API, emit analytics or follow `nextUrl`. The Docker image continues to contain
+only the web SPA.
+
+Create a versioned ZIP and SHA-256 checksum for internal distribution:
+
+```bash
+npm run extension:release
+```
+
+Release and privacy checklists live in
+[`apps/extension/RELEASE.md`](./apps/extension/RELEASE.md) and
+[`apps/extension/PRIVACY.md`](./apps/extension/PRIVACY.md).
+
+## Validate
+
+Run the same checks as the frontend GitHub Actions job:
 
 ```bash
 npm run ci
 ```
 
-Она последовательно запускает:
+Run browser verification, including Journey Map and Live Session:
 
-```text
-typecheck → lint → tests → production build
+```bash
+npm run e2e
 ```
-
-Тестами покрыты:
-
-- DTO-маппинг и обработка HTTP-ответов;
-- CRUD и публикация сценариев;
-- Redux reducers и selectors;
-- состояния загрузки, успеха, пустого ответа и ошибки;
-- аналитическая воронка и загрузка PDF;
-- SPA-переходы между страницами;
-- поиск target-элемента;
-- адаптивное позиционирование tooltip;
-- события SDK и защита от повторного отображения сценария в одной сессии.
-
-## OpenAPI-кодогенерация
-
-Сгенерированные TypeScript-контракты находятся в `packages/api-client/src/generated`. Исходные спецификации принадлежат backend-репозиторию и в исходном монорепозитории расположены в `api/openapi/v1`.
-
-После размещения frontend как отдельного репозитория для повторной генерации необходимо либо предоставить спецификации рядом с проектом, либо передать скриптам URL опубликованного OpenAPI. Текущая runtime-сборка использует уже сгенерированные типы и от этого шага не зависит.

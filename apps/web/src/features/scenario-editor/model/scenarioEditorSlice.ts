@@ -8,11 +8,16 @@ import type {
   OnboardingStep,
 } from '@m2ie/onboarding-sdk'
 import type { ScenarioRepositoryServices } from '../api/types'
+import {
+  groupScenarioVersions,
+  isSameLogicalScenario,
+} from './scenarioVersions'
 
 type ScenarioEditorOperation =
   | 'load'
   | 'create'
   | 'add_step'
+  | 'delete_step'
   | 'save'
   | 'publish'
   | 'unpublish'
@@ -30,6 +35,7 @@ export type ScenarioEditorState = {
   selectedScenarioId?: string
   selectedStepId?: string
   workflow: ScenarioEditorWorkflow
+  dirtyScenarioIds: string[]
 }
 
 type UpdateScenarioMetaPayload = {
@@ -84,6 +90,21 @@ export const addScenarioStep = createAsyncThunk<
   }
 })
 
+export const deleteScenarioStep = createAsyncThunk<
+  OnboardingScenario,
+  { scenario: OnboardingScenario; stepId: string },
+  ThunkConfig
+>(
+  'scenarioEditor/deleteStep',
+  async ({ scenario, stepId }, { extra, rejectWithValue }) => {
+    try {
+      return await extra.scenarioRepository.deleteStep(scenario, stepId)
+    } catch (error) {
+      return rejectWithValue(getErrorMessage(error))
+    }
+  },
+)
+
 export const saveScenario = createAsyncThunk<
   OnboardingScenario,
   OnboardingScenario,
@@ -135,13 +156,14 @@ export const resetScenarios = createAsyncThunk<
 export function buildInitialScenarioEditorState(
   scenarios: OnboardingScenario[] = [],
 ): ScenarioEditorState {
-  const firstScenario = scenarios[0]
+  const firstScenario = groupScenarioVersions(scenarios)[0]?.primary
 
   return {
     scenarios,
     selectedScenarioId: firstScenario?.id,
     selectedStepId: firstScenario?.steps[0]?.id,
     workflow: scenarios.length > 0 ? { status: 'ready' } : { status: 'idle' },
+    dirtyScenarioIds: [],
   }
 }
 
@@ -178,6 +200,7 @@ const scenarioEditorSlice = createSlice({
 
       if (scenario) {
         applyScenarioPatch(scenario, action.payload.patch)
+        markDirty(state, scenario.id)
       }
     },
     updateStep(state, action: PayloadAction<UpdateStepPayload>) {
@@ -191,6 +214,7 @@ const scenarioEditorSlice = createSlice({
       if (scenario && step) {
         Object.assign(step, action.payload.patch)
         markScenarioDraft(scenario)
+        markDirty(state, scenario.id)
       }
     },
   },
@@ -228,11 +252,33 @@ const scenarioEditorSlice = createSlice({
       .addCase(addScenarioStep.rejected, (state, action) => {
         setError(state, 'add_step', action.payload)
       })
+      .addCase(deleteScenarioStep.pending, (state) => {
+        state.workflow = { status: 'loading', operation: 'delete_step' }
+      })
+      .addCase(deleteScenarioStep.fulfilled, (state, action) => {
+        const deletedIndex = action.meta.arg.scenario.steps.findIndex(
+          (step) => step.id === action.meta.arg.stepId,
+        )
+        const wasSelected = state.selectedStepId === action.meta.arg.stepId
+
+        replaceScenario(state, action.payload)
+        if (wasSelected) {
+          state.selectedStepId =
+            action.payload.steps[
+              Math.min(deletedIndex, action.payload.steps.length - 1)
+            ]?.id
+        }
+        state.workflow = { status: 'ready' }
+      })
+      .addCase(deleteScenarioStep.rejected, (state, action) => {
+        setError(state, 'delete_step', action.payload)
+      })
       .addCase(saveScenario.pending, (state) => {
         state.workflow = { status: 'loading', operation: 'save' }
       })
       .addCase(saveScenario.fulfilled, (state, action) => {
         replaceScenario(state, action.payload)
+        clearDirty(state, action.payload.id)
         state.workflow = { status: 'ready' }
       })
       .addCase(saveScenario.rejected, (state, action) => {
@@ -243,7 +289,10 @@ const scenarioEditorSlice = createSlice({
       })
       .addCase(publishScenario.fulfilled, (state, action) => {
         removeSupersededPublishedScenario(state, action.payload)
-        replaceScenario(state, action.payload)
+        upsertScenario(state, action.payload)
+        state.selectedScenarioId = action.meta.arg.id
+        clearDirty(state, action.meta.arg.id)
+        clearDirty(state, action.payload.id)
         state.workflow = {
           status: 'published',
           scenarioId: action.payload.id,
@@ -256,8 +305,9 @@ const scenarioEditorSlice = createSlice({
         state.workflow = { status: 'loading', operation: 'unpublish' }
       })
       .addCase(unpublishScenario.fulfilled, (state, action) => {
-        removeArchivedScenarioCopies(state, action.payload)
-        replaceScenario(state, action.payload)
+        reconcileUnpublishedScenario(state, action.payload, action.meta.arg)
+        clearDirty(state, action.meta.arg.id)
+        clearDirty(state, action.payload.id)
         state.workflow = { status: 'ready' }
       })
       .addCase(unpublishScenario.rejected, (state, action) => {
@@ -298,15 +348,28 @@ function replaceWorkspace(
   const selected = scenarios.find(
     (scenario) => scenario.id === state.selectedScenarioId,
   )
-  const nextSelected = selected ?? scenarios[0]
+  const nextSelected = selected ?? groupScenarioVersions(scenarios)[0]?.primary
 
   state.scenarios = scenarios
   state.selectedScenarioId = nextSelected?.id
   state.selectedStepId = nextSelected?.steps[0]?.id
   state.workflow = { status: 'ready' }
+  state.dirtyScenarioIds = []
 }
 
 function replaceScenario(
+  state: ScenarioEditorState,
+  scenario: OnboardingScenario,
+) {
+  upsertScenario(state, scenario)
+
+  state.selectedScenarioId = scenario.id
+  if (!scenario.steps.some((step) => step.id === state.selectedStepId)) {
+    state.selectedStepId = scenario.steps[0]?.id
+  }
+}
+
+function upsertScenario(
   state: ScenarioEditorState,
   scenario: OnboardingScenario,
 ) {
@@ -316,11 +379,6 @@ function replaceScenario(
     state.scenarios.unshift(scenario)
   } else {
     state.scenarios[index] = scenario
-  }
-
-  state.selectedScenarioId = scenario.id
-  if (!scenario.steps.some((step) => step.id === state.selectedStepId)) {
-    state.selectedStepId = scenario.steps[0]?.id
   }
 }
 
@@ -337,16 +395,30 @@ function removeSupersededPublishedScenario(
   )
 }
 
-function removeArchivedScenarioCopies(
+function reconcileUnpublishedScenario(
   state: ScenarioEditorState,
   scenario: OnboardingScenario,
+  previousPublished: OnboardingScenario,
 ) {
   state.scenarios = state.scenarios.filter(
-    (item) =>
-      item.id === scenario.id ||
-      item.projectId !== scenario.projectId ||
-      item.url !== scenario.url,
+    (item) => item.id !== previousPublished.id,
   )
+
+  if (scenario.status === 'draft') {
+    state.scenarios = state.scenarios.filter(
+      (item) =>
+        item.status !== 'draft' || !isSameLogicalScenario(item, scenario),
+    )
+  }
+
+  upsertScenario(state, scenario)
+  const editableDraft = state.scenarios.find(
+    (item) =>
+      item.status === 'draft' && isSameLogicalScenario(item, scenario),
+  )
+  const selected = editableDraft ?? scenario
+  state.selectedScenarioId = selected.id
+  state.selectedStepId = selected.steps[0]?.id
 }
 
 function setError(
@@ -359,6 +431,18 @@ function setError(
     operation,
     message: message ?? 'Не удалось выполнить запрос',
   }
+}
+
+function markDirty(state: ScenarioEditorState, scenarioId: string) {
+  if (!state.dirtyScenarioIds.includes(scenarioId)) {
+    state.dirtyScenarioIds.push(scenarioId)
+  }
+}
+
+function clearDirty(state: ScenarioEditorState, scenarioId: string) {
+  state.dirtyScenarioIds = state.dirtyScenarioIds.filter(
+    (item) => item !== scenarioId,
+  )
 }
 
 function getErrorMessage(error: unknown) {

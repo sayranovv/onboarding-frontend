@@ -30,6 +30,8 @@ export type OnboardingScenario = {
   id: string
   projectId: string
   projectKey: string
+  flowId?: string
+  flowName?: string
   flowKey: string
   flowOrder: number
   name: string
@@ -53,7 +55,9 @@ export type WidgetConfigRequest = {
 
 export type WidgetConfig = {
   projectKey: string
+  flowId?: string
   flowKey: string
+  flowOrder: number
   scenarioId: string
   scenarioName: string
   version: number
@@ -61,7 +65,16 @@ export type WidgetConfig = {
   pageUrl: string
   stepOffset: number
   totalSteps: number
+  previousPage?: WidgetFlowPage
+  nextPage?: WidgetFlowPage
   steps: OnboardingStep[]
+}
+
+export type WidgetFlowPage = {
+  scenarioId: string
+  pageUrl: string
+  flowOrder: number
+  stepCount: number
 }
 
 export type OnboardingEventPayload = {
@@ -77,7 +90,20 @@ export type OnboardingEventPayload = {
   createdAt: string
 }
 
+export type OnboardingEventHandler = (event: OnboardingEventPayload) => void
+
 export type OnboardingApiClient = {
   getConfig: (request: WidgetConfigRequest) => Promise<WidgetConfig | null>
   trackEvent: (event: OnboardingEventPayload) => Promise<void>
 }
+
+export type OnboardingEligibilityContext = {
+  projectKey: string
+  pageUrl: string
+  sessionId: string
+  userId?: string
+}
+
+export type OnboardingEligibility =
+  | boolean
+  | ((context: OnboardingEligibilityContext) => boolean | Promise<boolean>)

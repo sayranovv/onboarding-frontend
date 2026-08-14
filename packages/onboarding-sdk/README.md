@@ -92,6 +92,27 @@ export function OnboardingIntegration() {
 | `userId` | No | `string` | Stable pseudonymous identifier from the host application's authentication system. Omit it for anonymous users. |
 | `enabled` | No | `boolean` | Enables configuration loading and widget rendering. Defaults to `true`; it can be connected to a feature flag or audience rule. |
 | `refreshKey` | No | `number` | Changing the value forces the provider to request its configuration again. Most integrations do not need it. |
+| `onEvent` | No | `(event: OnboardingEventPayload) => void` | Observes every event created by the SDK, including internal lifecycle and target diagnostics. Observer failures never interrupt the widget or backend delivery. |
+
+### Observing SDK events
+
+Use `onEvent` for local previews, diagnostics, or an application-owned event
+bridge. It receives both backend-supported events and internal SDK events such
+as `scenario_started`, `scenario_completed`, and `target_not_found`.
+
+```tsx
+<OnboardingProvider
+  apiClient={onboardingClient}
+  onEvent={(event) => {
+    previewChannel.publish(event)
+  }}
+  projectKey="classified-production"
+/>
+```
+
+The callback observes an event; it does not replace `apiClient.trackEvent`.
+Throwing from the callback does not prevent the SDK from continuing the tour or
+attempting its normal analytics delivery.
 
 ### Providing `userId`
 
@@ -126,10 +147,11 @@ selectors are likely to break after layout changes.
 
 ## Built-in HTTP client contract
 
-`createHttpOnboardingClient` makes two requests:
+`createHttpOnboardingClient` uses three Widget API endpoints:
 
 ```text
 GET  {apiBaseUrl}/widget/scenario?projectKey=...&pageUrl=...
+GET  {apiBaseUrl}/widget/config?projectKey=...&flowKey=...
 POST {apiBaseUrl}/widget/event
 ```
 
@@ -140,6 +162,20 @@ fields `session_id`, `type`, `step_id`/`scenario_id`, and `event_key`.
 A `204` or `404` response while loading configuration means that no onboarding
 scenario is available for the page, so the widget remains hidden. Other errors
 are surfaced and never replaced with mock data.
+
+### Cross-page progress
+
+`GET /widget/scenario` returns the page-local scenario and its `flowKey` when
+the scenario belongs to a journey. The client then loads the ordered flow from
+`GET /widget/config`. Each flow item contains the scenario URL, order and step
+count, so the SDK can display global progress such as `Step 2 of 6`, navigate to
+the next page and return to the previous page without discovering topology from
+`nextUrl`.
+
+The server flow is the source of truth for cross-page order. `nextUrl` remains
+a standalone-scenario fallback and an authoring hint. `sessionStorage` keeps
+only tab-scoped outcomes, exact return positions and the anonymous session ID;
+it does not cache or infer journey topology.
 
 If the host application uses a different API contract, provide an adapter:
 
@@ -191,6 +227,9 @@ import { initOnboarding } from '@m2ie/onboarding-sdk'
 
 const onboarding = initOnboarding({
   apiBaseUrl: 'https://onboarding-api.example.com',
+  onEvent(event) {
+    console.debug('Onboarding event', event.type)
+  },
   projectKey: 'classified-production',
 })
 
